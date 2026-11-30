@@ -5,7 +5,7 @@ import { US_STATES } from './states.js'
 
 const STATUS = { active: 'Live', under_review: 'Under review', draft: 'Draft', archived: 'Rejected', sold: 'Sold' }
 
-export async function openAccount(supabase, { user, me, onSaved }) {
+export async function openAccount(supabase, { user, me, users, onSaved }) {
   const dialog = document.getElementById('account-dialog')
   const isSelf = user.id === me.id
   const canEdit = isSelf || !user.is_owner
@@ -40,7 +40,8 @@ export async function openAccount(supabase, { user, me, onSaved }) {
         <button type="button" class="sp-btn-quiet" id="account-close">Close</button>
       </div>
       <div class="account-listings" id="account-listings">Loading listings…</div>
-    </form>`
+    </form>
+    <div class="sp-form account-danger" id="account-danger"></div>`
 
   const form = dialog.querySelector('#account-form')
   const errorEl = dialog.querySelector('#account-form-error')
@@ -97,6 +98,7 @@ export async function openAccount(supabase, { user, me, onSaved }) {
   })
 
   dialog.showModal()
+  renderDataTools(supabase, { dialog, user, me, users, onSaved })
 
   const { data: listings, error } = await supabase
     .from('listings')
@@ -107,4 +109,112 @@ export async function openAccount(supabase, { user, me, onSaved }) {
   if (error) { box.textContent = "Couldn't load this user's listings."; return }
   box.innerHTML = `<strong>Listings (${listings.length})</strong>` + listings.map(l =>
     `<a href="listing.html?id=${l.id}">${escapeHTML(l.brand)} ${escapeHTML(l.model)} · ${STATUS[l.status] || escapeHTML(l.status)}</a>`).join('')
+}
+
+// ── Transfer data and delete ───────────────────────────────
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+function describe(s) {
+  return [
+    plural(s.listings, 'listing'), plural(s.offers_made, 'offer') + ' made', plural(s.offers_received, 'offer') + ' received',
+    plural(s.messages, 'message'), plural(s.watchlist, 'saved club'), plural(s.support_threads, 'Contact Us thread'),
+  ].join(', ')
+}
+
+async function renderDataTools(supabase, { dialog, user, me, users, onSaved }) {
+  const box = dialog.querySelector('#account-danger')
+  box.innerHTML = 'Loading account data…'
+
+  const isAdminAccount = user.is_admin || user.is_owner
+  const email = user.email || ''
+  const canTransfer = me.is_owner || !isAdminAccount
+  const targets = users.filter(u =>
+    u.id !== user.id && u.confirmed && (me.is_owner || (!u.is_admin && !u.is_owner)))
+  const deleteBlock = user.is_owner ? 'The owner account cannot be deleted.'
+    : user.id === me.id ? 'You cannot delete your own account.'
+    : user.is_admin ? 'Remove admin access before deleting this account.'
+    : ''
+
+  const { data: summary, error } = await supabase.rpc('admin_account_summary', { p_user: user.id })
+  if (error) { box.textContent = `Couldn't load account data: ${error.message}`; return }
+
+  box.innerHTML = `
+    <h2>Account data</h2>
+    <p>${describe(summary)}.</p>
+
+    <h3>Transfer to another account</h3>
+    ${!canTransfer ? '<p>Only the owner can move data out of an admin account.</p>'
+      : !targets.length ? '<p>There is no other account with a confirmed email to transfer to.</p>' : `
+      <p>Moves listings, offers made, messages, saved clubs, ratings, Contact Us threads and seller history. Name, email, password and permissions stay as they are. This cannot be undone automatically.</p>
+      <label>Destination
+        <select id="transfer-to">
+          <option value="">Choose an account</option>
+          ${targets.map(u => `<option value="${u.id}">${escapeHTML(u.full_name || 'Unnamed user')} (${escapeHTML(u.email)})</option>`).join('')}
+        </select>
+      </label>
+      <label>Type ${escapeHTML(email)} to confirm <input id="transfer-confirm" autocomplete="off" /></label>
+      <div class="sp-form-actions"><button type="button" class="sp-btn-quiet" id="transfer-btn" disabled>Transfer data</button></div>`}
+
+    <h3>Delete account</h3>
+    ${deleteBlock ? `<p>${deleteBlock}</p>` : `
+      <p>Permanently deletes the account and everything above, including the messages and offers other people exchanged on these listings. This cannot be undone. Transfer first if anything should be kept.</p>
+      <label>Type ${escapeHTML(email)} to confirm <input id="delete-confirm" autocomplete="off" /></label>
+      <div class="sp-form-actions"><button type="button" class="btn-danger" id="delete-btn" disabled>Delete account</button></div>`}
+
+    <div class="sp-error" id="danger-error" role="alert"></div>
+    <div class="account-ok" id="danger-ok" role="status"></div>`
+
+  const errorEl = box.querySelector('#danger-error')
+  const matches = (input) => !!email && input.value.trim().toLowerCase() === email.toLowerCase()
+
+  const to = box.querySelector('#transfer-to')
+  const transferBtn = box.querySelector('#transfer-btn')
+  if (transferBtn) {
+    const typed = box.querySelector('#transfer-confirm')
+    const update = () => { transferBtn.disabled = !(to.value && matches(typed)) }
+    to.addEventListener('change', update)
+    typed.addEventListener('input', update)
+    transferBtn.addEventListener('click', async () => {
+      const target = targets.find(u => u.id === to.value)
+      transferBtn.disabled = true
+      errorEl.textContent = ''
+      const { data, error } = await supabase.rpc('admin_transfer_account', {
+        p_from: user.id, p_to: target.id, p_confirm_email: typed.value,
+      })
+      if (error) { errorEl.textContent = error.message; update(); return }
+      await onSaved()
+      await renderDataTools(supabase, { dialog, user, me, users, onSaved })
+      const ok = box.querySelector('#danger-ok')
+      if (ok) ok.textContent = `Moved to ${target.email}: ${plural(data.listings, 'listing')}, ${plural(data.offers, 'offer')}, ${plural(data.messages, 'message')}, ${plural(data.watchlist, 'saved club')}, ${plural(data.support_threads, 'Contact Us thread')}.`
+      dialog.querySelector('#account-listings').textContent = 'Listings moved to the destination account.'
+    })
+  }
+
+  const deleteBtn = box.querySelector('#delete-btn')
+  if (deleteBtn) {
+    const typed = box.querySelector('#delete-confirm')
+    typed.addEventListener('input', () => { deleteBtn.disabled = !matches(typed) })
+    deleteBtn.addEventListener('click', async () => {
+      deleteBtn.disabled = true
+      errorEl.textContent = ''
+      const { data, error } = await supabase.rpc('admin_delete_account', {
+        p_user: user.id, p_confirm_email: typed.value,
+      })
+      if (error) { errorEl.textContent = error.message; deleteBtn.disabled = false; return }
+
+      // Remove the deleted listings' photo files
+      const paths = data.photos
+        .map(url => url.split('/listing-images/')[1])
+        .filter(Boolean)
+        .map(decodeURIComponent)
+      let leftover = false
+      if (paths.length) {
+        const result = await supabase.storage.from('listing-images').remove(paths)
+        leftover = !!result.error
+      }
+      dialog.close()
+      await onSaved()
+      alert(`${email} was deleted.${leftover ? ' Some photo files could not be removed.' : ''}`)
+    })
+  }
 }

@@ -53,6 +53,7 @@ export async function initAdminAccounts(supabase, adminId) {
       btn.addEventListener('click', () => openAccount(supabase, {
         user: users.find(u => u.id === btn.dataset.view),
         me: users.find(u => u.id === adminId),
+        users,
         onSaved: load,
       })))
   }

@@ -127,3 +127,14 @@
 .account-dialog .sp-form { max-width: none; }
 .account-listings { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; }
 .account-ok { color: var(--pv-green-dark); font-size: 0.875rem; }
+.account-danger { border-top: 1px solid var(--pv-border); }
+.account-danger h3 { font-size: 0.9375rem; margin: 8px 0 0; }
+.account-danger p { font-size: 0.875rem; color: var(--pv-text-secondary); margin: 0; }
+.account-danger label { text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.account-dialog { overflow-y: auto; }
+.account-dialog .sp-form { overflow: visible; }
+.btn-danger {
+  padding: 10px 18px; background: #DC2626; color: #fff; border: none; border-radius: 8px;
+  font-size: 0.875rem; font-weight: 600; font-family: var(--font-sans); cursor: pointer;
+}
+.btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }

@@ -4,6 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Par Value — Coming Soon</title>
+  <script>
+    // Test sites only (int and local): open the marketplace instead of this page.
+    // getparvalue.com is not matched, so the live site is unaffected.
+    if (/^(dev-parvalue\.|localhost$|127\.0\.0\.1$)/.test(location.hostname)) {
+      location.replace('browse.html')
+    }
+  </script>
   <meta name="description" content="A better way to buy and sell golf equipment. Coming soon." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

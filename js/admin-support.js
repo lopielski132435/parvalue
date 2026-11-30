@@ -16,8 +16,9 @@ export async function initAdminSupport(supabase, adminId) {
 
   function showPanel(name) {
     document.querySelectorAll('.admin-tab').forEach(b => b.classList.toggle('active', b.dataset.panel === name))
-    document.getElementById('panel-listings').hidden = name !== 'listings'
-    document.getElementById('panel-support').hidden = name !== 'support'
+    document.querySelectorAll('.admin-tab').forEach(b => {
+      document.getElementById(`panel-${b.dataset.panel}`).hidden = b.dataset.panel !== name
+    })
   }
 
   async function load() {

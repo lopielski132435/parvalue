@@ -70,7 +70,7 @@
 .sp-error { color: #991B1B; font-size: 0.875rem; }
 
 /* Admin portal */
-.count-badge[hidden] { display: none; }
+.count-badge[hidden], .admin-tab[hidden] { display: none; }
 .admin-tabs { display: flex; gap: 8px; margin-bottom: 28px; }
 .admin-tab {
   padding: 9px 18px; border: 1px solid var(--pv-border); border-radius: 8px; background: var(--pv-surface);
@@ -89,4 +89,32 @@
   .sp-board { grid-template-columns: 1fr; height: auto; }
   .sp-board-list { border-right: none; border-bottom: 1px solid var(--pv-border); max-height: 300px; }
   .sp-board-view { min-height: 420px; }
+}
+
+/* Accounts (owner only) */
+.admin-tabs { flex-wrap: wrap; }
+.account-search {
+  width: 100%; max-width: 360px; box-sizing: border-box; padding: 10px 14px; margin-bottom: 16px;
+  border: 1px solid var(--pv-border); border-radius: 10px; font-size: 0.9rem; font-family: var(--font-sans); outline: none;
+}
+.account-search:focus { border-color: var(--pv-green); }
+.account-error { color: #991B1B; font-size: 0.875rem; margin-bottom: 12px; }
+.account-error:empty { display: none; }
+.account-list { background: var(--pv-surface); border: 1px solid var(--pv-border); border-radius: 12px; overflow: hidden; }
+.account-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--pv-border); }
+.account-row:last-child { border-bottom: none; }
+.account-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-name { font-size: 0.9375rem; font-weight: 600; }
+.account-meta { font-size: 0.8125rem; color: var(--pv-text-secondary); }
+.role-pill {
+  font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+  padding: 3px 8px; border-radius: 4px; background: #EFEDE6; color: var(--pv-text-secondary); flex-shrink: 0;
+}
+.role-pill.admin { background: #D1FAE5; color: #065F46; }
+.role-pill.owner { background: #1A1A18; color: #fff; }
+.account-action { width: 130px; flex-shrink: 0; text-align: right; }
+@media (max-width: 600px) {
+  .account-row { flex-wrap: wrap; gap: 8px; }
+  .account-who { flex-basis: 100%; }
+  .account-action { margin-left: auto; }
 }

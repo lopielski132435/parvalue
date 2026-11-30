@@ -385,7 +385,7 @@
       <div class="admin-tabs">
         <button type="button" class="admin-tab active" data-panel="listings">Listing review</button>
         <button type="button" class="admin-tab" data-panel="support">Message board <span class="count-badge" id="count-support" hidden></span></button>
-        <button type="button" class="admin-tab" data-panel="accounts" id="tab-accounts" hidden>Accounts</button>
+        <button type="button" class="admin-tab" data-panel="accounts" id="tab-accounts">Accounts</button>
       </div>
 
       <div id="panel-support" hidden>
@@ -403,7 +403,7 @@
 
       <div id="panel-accounts" hidden>
         <h1 class="admin-title">Accounts</h1>
-        <p class="admin-sub">Everyone registered with Par Value. Only you can change who has access to the admin portal.</p>
+        <p class="admin-sub">Everyone registered with Par Value. Admins can change who has access to this portal; the owner's access can't be changed.</p>
         <input type="search" id="account-search" class="account-search" placeholder="Search by name or email" aria-label="Search accounts" />
         <div class="account-error" id="account-error" role="alert"></div>
         <div id="account-list" class="account-list"></div>
@@ -448,7 +448,7 @@
       document.getElementById('auth-gate').style.display = 'block'
     } else {
       const { data: profile } = await supabase
-        .from('profiles').select('full_name, is_admin, is_owner').eq('id', session.user.id).single()
+        .from('profiles').select('full_name, is_admin').eq('id', session.user.id).single()
       if (!profile?.is_admin) {
         document.getElementById('auth-gate').style.display = 'block'
       } else {
@@ -456,7 +456,7 @@
         document.getElementById('admin-user-name').textContent = profile.full_name || session.user.email
         loadListings()
         initAdminSupport(supabase, session.user.id)
-        if (profile.is_owner) initAdminAccounts(supabase)
+        initAdminAccounts(supabase, session.user.id)
       }
     }
 

@@ -1,11 +1,11 @@
-// Admin portal "Accounts" tab. Owner only: the database refuses these calls for anyone else.
+// Admin portal "Accounts" tab. Admins only: the database refuses these calls for anyone else.
 import { escapeHTML } from './support.js'
 
 const date = (iso) => iso
   ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
   : 'never'
 
-export async function initAdminAccounts(supabase) {
+export async function initAdminAccounts(supabase, adminId) {
   const tab = document.getElementById('tab-accounts')
   const listEl = document.getElementById('account-list')
   const errorEl = document.getElementById('account-error')
@@ -54,16 +54,18 @@ export async function initAdminAccounts(supabase) {
     const makeAdmin = !user.is_admin
     const who = user.email || user.full_name
     const ok = confirm(makeAdmin
-      ? `Make ${who} an admin? They will be able to approve, edit and delete listings, and read and answer Contact Us messages.`
-      : `Remove admin access for ${who}?`)
+      ? `Make ${who} an admin? They will be able to approve, edit and delete listings, and read and answer Contact Us messages, and change other people's admin access.`
+      : user.id === adminId
+        ? 'Remove your own admin access? You will lose the admin portal right away.'
+        : `Remove admin access for ${who}?`)
     if (!ok) return
     btn.disabled = true
     const { error } = await supabase.rpc('set_user_admin', { p_user: user.id, p_admin: makeAdmin })
     if (error) { btn.disabled = false; errorEl.textContent = error.message; return }
+    if (!makeAdmin && user.id === adminId) { location.reload(); return }
     await load()
   }
 
-  tab.hidden = false
   tab.addEventListener('click', load)
   search.addEventListener('input', render)
   await load()

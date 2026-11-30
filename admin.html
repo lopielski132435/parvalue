@@ -523,8 +523,8 @@
     // ── Build card ───────────────────────────────────────────
     function buildCard(l) {
       const images = (l.listing_images || []).sort((a, b) => a.position - b.position)
-      const verifyImg = images.find(i => i.url?.includes('/verify.'))
-      const clubImgs = images.filter(i => !i.url?.includes('/verify.')).slice(0, 6)
+      const verifyImg = images.find(i => i.url?.includes('/verify'))
+      const clubImgs = images.filter(i => !i.url?.includes('/verify')).slice(0, 6)
 
       const seller = l.profiles || {}
       const initials = (seller.full_name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
@@ -661,8 +661,8 @@
 
     function renderModal(l) {
       const images = (l.listing_images || []).sort((a, b) => a.position - b.position)
-      const verifyImg = images.find(i => i.url?.includes('/verify.'))
-      const clubImgs = images.filter(i => !i.url?.includes('/verify.'))
+      const verifyImg = images.find(i => i.url?.includes('/verify'))
+      const clubImgs = images.filter(i => !i.url?.includes('/verify'))
       const seller = l.profiles || {}
 
       const raw = modalListing

@@ -381,8 +381,8 @@
   </header>
 
   <div class="sell-wrap">
-    <h1>List your club</h1>
-    <p>Fill in the details below and your listing will go live immediately.</p>
+    <h1 id="page-title">List your club</h1>
+    <p id="page-sub">Fill in the details below. Your listing goes live once it has been reviewed.</p>
 
     <div class="error-msg" id="error"></div>
     <div class="success-msg" id="success"></div>
@@ -575,7 +575,7 @@
     <!-- Submit -->
     <div class="submit-area">
       <button class="btn-primary" id="submit-btn" onclick="submitListing()">Submit for review</button>
-      <button class="btn-secondary" onclick="saveDraft()">Save draft</button>
+      <button class="btn-secondary" id="draft-btn" onclick="saveDraft()">Save draft</button>
     </div>
   </div>
 
@@ -588,6 +588,14 @@
     let selectedCondition = 'like_new'
     let photoFiles = []
     let verifyPhotoFile = null
+
+    // ?edit=<listing id> switches the form to editing that listing
+    const editId = new URLSearchParams(location.search).get('edit')
+    let editing = null        // the listing as loaded
+    let editorIsAdmin = false
+    let existingPhotos = []   // saved club photos still kept
+    let removedPhotos = []
+    let existingVerify = null
 
     // Generate verification code on page load
     const VERIFY_CODE = String(Math.floor(10000 + Math.random() * 90000))
@@ -679,18 +687,31 @@
     window.selectCondition = (cond) => {
       selectedCondition = cond
       document.querySelectorAll('.cond-pill').forEach(el => el.classList.remove('selected'))
-      document.querySelector(`[data-cond="${cond}"]`).classList.add('selected')
+      document.querySelector(`[data-cond="${cond}"]`)?.classList.add('selected')
     }
 
     // ── Club photos ────────────────────────────────────────
     document.getElementById('photo-input').addEventListener('change', function () {
-      photoFiles = [...photoFiles, ...Array.from(this.files).slice(0, 8 - photoFiles.length)]
+      const room = Math.max(0, 8 - existingPhotos.length - photoFiles.length)
+      photoFiles = [...photoFiles, ...Array.from(this.files).slice(0, room)]
       renderPreviews(); this.value = ''
     })
 
     function renderPreviews() {
       const c = document.getElementById('photo-previews')
       c.innerHTML = ''
+      existingPhotos.forEach((photo, idx) => {
+        const div = document.createElement('div')
+        div.className = 'photo-thumb'
+        const img = document.createElement('img')
+        img.src = photo.url
+        const remove = document.createElement('button')
+        remove.className = 'remove-photo'
+        remove.textContent = '✕'
+        remove.onclick = () => { removedPhotos.push(...existingPhotos.splice(idx, 1)); renderPreviews() }
+        div.append(img, remove)
+        c.appendChild(div)
+      })
       photoFiles.forEach((file, idx) => {
         const div = document.createElement('div')
         div.className = 'photo-thumb'
@@ -712,8 +733,21 @@
     })
     window.removeVerifyPhoto = () => {
       verifyPhotoFile = null
-      document.getElementById('verify-photo-preview').innerHTML = ''
       document.getElementById('verify-photo-input').value = ''
+      showExistingVerify()
+    }
+
+    function showExistingVerify() {
+      const box = document.getElementById('verify-photo-preview')
+      box.innerHTML = ''
+      if (!existingVerify) return
+      const div = document.createElement('div')
+      div.className = 'photo-thumb'
+      div.style.maxWidth = '160px'
+      const img = document.createElement('img')
+      img.src = existingVerify.url
+      div.appendChild(img)
+      box.append(div, 'Current verification photo. Upload a new one only to replace it.')
     }
 
     // ── Collect advanced specs ─────────────────────────────
@@ -733,7 +767,7 @@
       if (!document.getElementById('model-input').value.trim()) return 'Please enter the club model.'
       if (!document.getElementById('price').value || Number(document.getElementById('price').value) <= 0) return 'Please enter a valid price.'
       if (!document.getElementById('location').value.trim()) return 'Please enter a location.'
-      if (!verifyPhotoFile) return 'Please upload a verification photo showing your code with the club.'
+      if (!verifyPhotoFile && !existingVerify) return 'Please upload a verification photo showing your code with the club.'
       return null
     }
 
@@ -746,6 +780,7 @@
 
     // ── Submit ─────────────────────────────────────────────
     async function publish(asDraft) {
+      if (editId) return saveEdits(asDraft)
       const errorEl = document.getElementById('error')
       const successEl = document.getElementById('success')
       const submitBtn = document.getElementById('submit-btn')
@@ -787,6 +822,7 @@
           loft: specs.loft || null,
           flex: specs.flex ? flexToDb(specs.flex) : null,
           shaft: specs.shaft || null,
+          grip: specs.grip || null,
           verification_code: VERIFY_CODE,
           status: asDraft ? 'draft' : 'under_review',
         })
@@ -825,8 +861,214 @@
       return { 'Extra Stiff (X)': 'extra_stiff', 'Stiff (S)': 'stiff', 'Regular (R)': 'regular', 'Senior (A)': 'senior', 'Ladies (L)': 'ladies' }[flex] || null
     }
 
+    // ── Editing an existing listing ────────────────────────
+    function showMessage(id, text) {
+      const el = document.getElementById(id)
+      el.textContent = text
+      el.style.display = 'block'
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+
+    function setValue(id, value) {
+      const el = document.getElementById(id)
+      if (!el || value === null || value === undefined) return
+      if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === String(value))) {
+        el.add(new Option(value, value))
+      }
+      el.value = value
+    }
+
+    function lockForm(message) {
+      showMessage('error', message)
+      document.querySelectorAll('.form-section, .submit-area').forEach(el => el.style.display = 'none')
+    }
+
+    async function loadForEdit() {
+      document.getElementById('page-title').textContent = 'Edit your listing'
+      document.getElementById('submit-btn').disabled = true
+
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) {
+        window.location.href = 'login.html?next=' + encodeURIComponent('sell.html' + location.search)
+        return
+      }
+
+      const [{ data: listing }, { data: profile }] = await Promise.all([
+        supabase.from('listings').select('*, listing_images(id, url, position)').eq('id', editId).maybeSingle(),
+        supabase.from('profiles').select('is_admin').eq('id', session.user.id).maybeSingle(),
+      ])
+      editorIsAdmin = !!profile?.is_admin
+      if (!listing || listing.user_id !== session.user.id) {
+        return lockForm("Only the seller can edit a listing here. Admins can edit listings in the admin portal.")
+      }
+      if (listing.status === 'sold' && !editorIsAdmin) return lockForm("Sold listings can't be edited.")
+      editing = listing
+
+      selectCategory(listing.category)
+      const brandSelect = document.getElementById('brand-select')
+      if (BRANDS[listing.category].includes(listing.brand)) {
+        brandSelect.value = listing.brand
+      } else {
+        brandSelect.value = '__other__'
+        document.getElementById('brand-other-wrap').style.display = 'block'
+        document.getElementById('brand-other-input').value = listing.brand
+      }
+      document.getElementById('model-input').value = listing.model
+      setValue('year-select', listing.year)
+      setValue('hand-select', listing.hand)
+      selectCondition(listing.condition)
+      document.getElementById('price').value = listing.price
+      document.getElementById('location').value = listing.location || ''
+      document.getElementById('description').value = listing.description || ''
+      setValue('spec-loft', listing.loft)
+      setValue('spec-flex', flexFromDb(listing.flex))
+      setValue('spec-shaft', listing.shaft)
+      setValue('spec-grip', listing.grip)
+      if (listing.loft || listing.flex || listing.shaft || listing.grip) window.toggleAdvanced()
+
+      const images = [...(listing.listing_images || [])].sort((a, b) => a.position - b.position)
+      existingVerify = images.find(i => i.url.includes('/verify')) || null
+      existingPhotos = images.filter(i => !i.url.includes('/verify'))
+      renderPreviews()
+      showExistingVerify()
+      document.getElementById('verify-code-display').textContent = listing.verification_code || '—'
+
+      const draft = listing.status === 'draft'
+      document.getElementById('draft-btn').style.display = draft ? '' : 'none'
+      const submit = document.getElementById('submit-btn')
+      submit.textContent = submitLabel()
+      submit.disabled = false
+      document.getElementById('page-sub').textContent = editorIsAdmin
+        && ['active', 'under_review'].includes(listing.status)
+        ? 'You are an admin, so this listing keeps its current status.'
+        : {
+            active: 'Price changes go live right away. Any other change sends the listing back for review.',
+            under_review: 'This listing is waiting for review.',
+            archived: 'This listing was not approved. Make your corrections and resubmit it.',
+            draft: 'This is a draft. Submit it when you are ready.',
+          }[listing.status] || ''
+      if (listing.status === 'archived' && listing.rejection_reason) {
+        showMessage('error', `Reason it was not approved: ${listing.rejection_reason}`)
+      }
+    }
+
+    function submitLabel() {
+      if (editing.status === 'draft') return 'Submit for review'
+      if (editing.status === 'archived') return 'Resubmit for review'
+      return 'Save changes'
+    }
+
+    function formValues() {
+      const specs = collectSpecs()
+      const brand = getBrandValue()
+      const model = document.getElementById('model-input').value.trim()
+      const year = document.getElementById('year-select').value
+      // Keep stored specs the form has no field for in this category
+      const hasField = (id) => (SPECS[selectedCategory] || []).some(f => f.id === id)
+      const spec = (id, value) => hasField(id) ? value : (selectedCategory === editing.category ? editing[id] : null)
+      return {
+        title: `${brand} ${model}`,
+        brand, model,
+        category: selectedCategory,
+        year: year ? Number(year) : null,
+        hand: document.getElementById('hand-select').value,
+        condition: selectedCondition,
+        price: Number(document.getElementById('price').value),
+        location: document.getElementById('location').value.trim(),
+        description: document.getElementById('description').value.trim() || null,
+        loft: spec('loft', specs.loft || null),
+        flex: spec('flex', specs.flex ? flexToDb(specs.flex) : null),
+        shaft: spec('shaft', specs.shaft || null),
+        grip: spec('grip', specs.grip || null),
+      }
+    }
+
+    // Anything other than the price, compared with what was approved
+    function contentChanged(values) {
+      const norm = (v) => String(v ?? '').trim()
+      return Object.keys(values).some(k => k !== 'price' && k !== 'title' && norm(values[k]) !== norm(editing[k]))
+    }
+
+    async function addPhoto(file, name, position) {
+      const ext = file.name.split('.').pop()
+      const url = await uploadFile(`${editing.id}/${name}.${ext}`, file)
+      if (!url) return false
+      const { error } = await supabase.from('listing_images').insert({ listing_id: editing.id, url, position })
+      return !error
+    }
+
+    async function deletePhoto(photo) {
+      const { data, error } = await supabase.from('listing_images').delete().eq('id', photo.id).select('id')
+      if (error || !data.length) return false
+      const path = photo.url.split('/listing-images/')[1]
+      if (path) await supabase.storage.from('listing-images').remove([decodeURIComponent(path)])
+      return true
+    }
+
+    async function saveEdits(asDraft) {
+      if (!editing) return
+      const errorEl = document.getElementById('error')
+      errorEl.style.display = 'none'
+      if (!asDraft) {
+        const problem = validate()
+        if (problem) return showMessage('error', problem)
+      }
+
+      const button = document.getElementById('submit-btn')
+      button.disabled = true
+      button.textContent = 'Saving…'
+
+      const values = formValues()
+      const photosChanged = removedPhotos.length > 0 || photoFiles.length > 0 || !!verifyPhotoFile
+      let status = editing.status
+      if (editing.status === 'draft') status = asDraft ? 'draft' : 'under_review'
+      else if (editing.status === 'archived') status = 'under_review'
+      else if (!editorIsAdmin && editing.status === 'active' && (photosChanged || contentChanged(values))) status = 'under_review'
+
+      // Save details first: photos can only be changed once the listing is back in review
+      const { data: saved, error } = await supabase
+        .from('listings')
+        .update({ ...values, status, updated_at: new Date().toISOString() })
+        .eq('id', editing.id)
+        .select('status')
+        .single()
+      if (error) {
+        button.disabled = false
+        button.textContent = submitLabel()
+        return showMessage('error', error.message)
+      }
+
+      let failed = 0
+      let position = Math.max(-1, ...existingPhotos.concat(removedPhotos).map(p => p.position)) + 1
+      for (let i = 0; i < photoFiles.length; i++) {
+        if (!await addPhoto(photoFiles[i], `${Date.now()}-${i}`, position++)) failed++
+      }
+      for (const photo of removedPhotos) {
+        if (!await deletePhoto(photo)) failed++
+      }
+      if (verifyPhotoFile) {
+        // Add the new one before removing the old, so there is always a verification photo
+        if (!await addPhoto(verifyPhotoFile, `verify-${Date.now()}`, 999)) failed++
+        else if (existingVerify && !await deletePhoto(existingVerify)) failed++
+      }
+
+      if (failed) {
+        showMessage('error', `Your details were saved, but ${failed} photo change(s) failed. Reload the page and try the photos again.`)
+        return
+      }
+      showMessage('success', saved.status === 'under_review'
+        ? 'Saved. Your listing will be live once it has been reviewed.'
+        : 'Changes saved.')
+      setTimeout(() => { window.location.href = `listing.html?id=${editing.id}` }, 1800)
+    }
+
+    function flexFromDb(flex) {
+      return { extra_stiff: 'Extra Stiff (X)', stiff: 'Stiff (S)', regular: 'Regular (R)', senior: 'Senior (A)', ladies: 'Ladies (L)' }[flex] || null
+    }
+
     window.submitListing = () => publish(false)
     window.saveDraft = () => publish(true)
+    if (editId) loadForEdit()
   </script>
 
 </body>

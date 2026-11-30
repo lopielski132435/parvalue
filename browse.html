@@ -575,6 +575,7 @@
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { escapeHTML, escapeDeep } from './js/safe.js'
     import { BRANDS } from './js/catalog.js'
     import { getMarketAverage, renderParMeter } from './js/market.js'
     import { initNav } from './js/nav.js'
@@ -694,7 +695,7 @@
       const count = document.getElementById('results-count')
 
       if (error || !listings) {
-        grid.innerHTML = `<div class="listings-empty"><h3>Something went wrong</h3><p>${error?.message || 'Please try again.'}</p></div>`
+        grid.innerHTML = `<div class="listings-empty"><h3>Something went wrong</h3><p>${escapeHTML(error?.message || 'Please try again.')}</p></div>`
         count.textContent = ''
         return
       }
@@ -755,7 +756,8 @@
     }
 
     // ── Card HTML ────────────────────────────────────────────
-    function cardHTML(l) {
+    function cardHTML(raw) {
+      const l = escapeDeep(raw)
       const img = l.listing_images?.sort((a, b) => a.position - b.position)?.[0]?.url
       const condLabel = CONDITION_LABELS[l.condition] || l.condition
       const tags = [l.year, l.loft, l.flex ? FLEX_LABELS[l.flex] : null, l.hand === 'left' ? 'LH' : null]

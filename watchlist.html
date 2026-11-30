@@ -126,6 +126,7 @@
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { escapeDeep } from './js/safe.js'
     import { initNav } from './js/nav.js'
 
     const CONDITION_LABELS = { new: 'New', like_new: 'Used – Like New', good: 'Used – Good', fair: 'Used – Fair' }
@@ -140,6 +141,9 @@
       return icons[cat] || icons.iron
     }
 
+    await main()
+
+    async function main() {
     const content = document.getElementById('content')
 
     const navResult = await initNav(supabase)
@@ -197,7 +201,7 @@
     grid.className = 'listings-grid'
 
     for (const row of active) {
-      const l = row.listings
+      const l = escapeDeep(row.listings)
       const images = [...(l.listing_images || [])].sort((a, b) => a.position - b.position)
       const thumb = images[0]?.url
 
@@ -246,6 +250,7 @@
             <a href="browse.html">Browse clubs</a>
           </div>`
       }
+    }
     }
   </script>
 

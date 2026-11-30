@@ -128,25 +128,12 @@
             <label>State</label>
             <select id="edit-state">
               <option value="">Select state</option>
-              <option>Alabama</option><option>Alaska</option><option>Arizona</option><option>Arkansas</option>
-              <option>California</option><option>Colorado</option><option>Connecticut</option><option>Delaware</option>
-              <option>Florida</option><option>Georgia</option><option>Hawaii</option><option>Idaho</option>
-              <option>Illinois</option><option>Indiana</option><option>Iowa</option><option>Kansas</option>
-              <option>Kentucky</option><option>Louisiana</option><option>Maine</option><option>Maryland</option>
-              <option>Massachusetts</option><option>Michigan</option><option>Minnesota</option><option>Mississippi</option>
-              <option>Missouri</option><option>Montana</option><option>Nebraska</option><option>Nevada</option>
-              <option>New Hampshire</option><option>New Jersey</option><option>New Mexico</option><option>New York</option>
-              <option>North Carolina</option><option>North Dakota</option><option>Ohio</option><option>Oklahoma</option>
-              <option>Oregon</option><option>Pennsylvania</option><option>Rhode Island</option><option>South Carolina</option>
-              <option>South Dakota</option><option>Tennessee</option><option>Texas</option><option>Utah</option>
-              <option>Vermont</option><option>Virginia</option><option>Washington</option><option>West Virginia</option>
-              <option>Wisconsin</option><option>Wyoming</option>
             </select>
           </div>
           <div class="fg">
             <label>Seller Type</label>
             <select id="edit-seller-type">
-              <option value="individual">Individual</option>
+              <option value="private">Private seller</option>
               <option value="dealer">Dealer</option>
             </select>
           </div>
@@ -174,15 +161,26 @@
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { escapeDeep } from './js/safe.js'
     import { initNav } from './js/nav.js'
+    import { US_STATES } from './js/states.js'
 
     const CONDITION_LABELS = { new: 'New', like_new: 'Used – Like New', good: 'Used – Good', fair: 'Used – Fair' }
     const STATUS_LABELS = { active: 'Active', under_review: 'Pending Review', draft: 'Draft', archived: 'Rejected', sold: 'Sold' }
+
+    for (const [code, name] of US_STATES) {
+      document.getElementById('edit-state').add(new Option(name, code))
+    }
 
     let currentSession = null
     let currentProfile = null
 
     const navResult = await initNav(supabase)
+    // The menu only returns profile details; load the rest for the edit form
+    if (navResult?.session) {
+      const { data } = await supabase.from('profiles').select('full_name, state, seller_type, is_admin').eq('id', navResult.session.user.id).maybeSingle()
+      navResult.profile = data
+    }
     if (!navResult?.session) {
       window.location.href = 'login.html?next=account.html'
     }
@@ -215,7 +213,8 @@
       const grid = document.createElement('div')
       grid.className = 'listings-grid'
 
-      for (const l of listings) {
+      for (const raw of listings) {
+        const l = escapeDeep(raw)
         const photos = (l.listing_images || []).sort((a, b) => a.position - b.position)
         const thumb = photos[0]?.url
         const card = document.createElement('a')
@@ -247,7 +246,7 @@
       document.getElementById('edit-name').value = currentProfile?.full_name || ''
       document.getElementById('edit-email').value = currentSession.user.email || ''
       document.getElementById('edit-state').value = currentProfile?.state || ''
-      document.getElementById('edit-seller-type').value = currentProfile?.seller_type || 'individual'
+      document.getElementById('edit-seller-type').value = currentProfile?.seller_type || 'private'
       document.getElementById('save-msg').style.display = 'none'
       document.getElementById('profile-modal').classList.add('open')
     }
@@ -268,7 +267,13 @@
       saveBtn.disabled = true
 
       // Update profile table
-      await supabase.from('profiles').update({ full_name: name, state, seller_type: sellerType }).eq('id', currentSession.user.id)
+      const { error: saveError } = await supabase.from('profiles').update({ full_name: name, state: state || null, seller_type: sellerType }).eq('id', currentSession.user.id)
+      if (saveError) {
+        alert(`Couldn't save your profile: ${saveError.message}`)
+        saveBtn.textContent = 'Save changes'
+        saveBtn.disabled = false
+        return
+      }
 
       // Update email if changed
       if (email && email !== currentSession.user.email) {

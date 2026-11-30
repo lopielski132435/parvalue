@@ -1,5 +1,6 @@
 // Admin portal "Accounts" tab. Admins only: the database refuses these calls for anyone else.
-import { escapeHTML } from './support.js'
+import { escapeHTML } from './safe.js'
+import { openAccount } from './admin-account.js'
 
 const date = (iso) => iso
   ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -42,11 +43,18 @@ export async function initAdminAccounts(supabase, adminId) {
             <div class="account-meta">${u.state ? `${escapeHTML(u.state)} · ` : ''}${u.seller_type === 'dealer' ? 'Dealer' : 'Private seller'} · Joined ${date(u.created_at)} · Last sign-in ${date(u.last_sign_in_at)}</div>
           </div>
           <span class="role-pill ${role}">${role}</span>
+          <button type="button" class="sp-btn-quiet" data-view="${u.id}">View / edit</button>
           <div class="account-action">${action}</div>
         </div>`
     }).join('')
     listEl.querySelectorAll('button[data-id]').forEach(btn =>
       btn.addEventListener('click', () => change(btn)))
+    listEl.querySelectorAll('button[data-view]').forEach(btn =>
+      btn.addEventListener('click', () => openAccount(supabase, {
+        user: users.find(u => u.id === btn.dataset.view),
+        me: users.find(u => u.id === adminId),
+        onSaved: load,
+      })))
   }
 
   async function change(btn) {

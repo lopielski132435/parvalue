@@ -1,4 +1,5 @@
 // Contact Us / support inbox, shared by messages.html (users) and admin.html (admins).
+import { escapeHTML } from './safe.js'
 
 export const CATEGORY = {
   account: 'Account help',
@@ -6,9 +7,7 @@ export const CATEGORY = {
   general: 'General question',
 }
 
-export function escapeHTML(str) {
-  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
+export { escapeHTML }
 
 function timeAgo(iso) {
   const s = (Date.now() - new Date(iso)) / 1000

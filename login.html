@@ -102,6 +102,7 @@
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { safeNext } from './js/safe.js'
 
     const form = document.getElementById('login-form')
     const errorEl = document.getElementById('error')
@@ -189,7 +190,7 @@
         submitBtn.disabled = false
       } else {
         const next = new URLSearchParams(window.location.search).get('next')
-        window.location.href = next || 'browse.html'
+        window.location.href = safeNext(next, 'browse.html')
       }
     })
 

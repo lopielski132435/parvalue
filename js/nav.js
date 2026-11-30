@@ -1,6 +1,8 @@
 // Shared nav initialization — call initNav(supabase) on every page that has #nav-user-btn
 // Injects profile dropdown and handles sign out.
 
+import { escapeHTML } from './safe.js'
+
 export async function initNav(supabase) {
   const btn = document.getElementById('nav-user-btn')
   if (!btn) return
@@ -128,8 +130,8 @@ export async function initNav(supabase) {
   dropdown.className = 'nav-dropdown'
   dropdown.innerHTML = `
     <div class="nav-dropdown-header">
-      <div class="nav-dropdown-name">${name || 'My Account'}</div>
-      <div class="nav-dropdown-email">${email}</div>
+      <div class="nav-dropdown-name">${escapeHTML(name || 'My Account')}</div>
+      <div class="nav-dropdown-email">${escapeHTML(email)}</div>
     </div>
     <div class="nav-dropdown-items">
       <a class="nav-dropdown-item" href="account.html">

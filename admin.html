@@ -407,6 +407,7 @@
         <input type="search" id="account-search" class="account-search" placeholder="Search by name or email" aria-label="Search accounts" />
         <div class="account-error" id="account-error" role="alert"></div>
         <div id="account-list" class="account-list"></div>
+        <dialog id="account-dialog" class="account-dialog" aria-label="Account details"></dialog>
       </div>
 
       <div id="panel-listings">
@@ -437,7 +438,7 @@
     import { supabase } from './js/supabase.js'
     import { initAdminSupport } from './js/admin-support.js'
     import { initAdminAccounts } from './js/admin-users.js'
-    import { escapeHTML } from './js/support.js'
+    import { escapeHTML, escapeDeep } from './js/safe.js'
 
     let currentFilter = 'under_review'
 
@@ -474,14 +475,6 @@
     }
 
     // ── Load listings ────────────────────────────────────────
-    // Listing and seller text is typed by users: escape it before it goes into the page
-    function escapeDeep(v) {
-      if (typeof v === 'string') return escapeHTML(v)
-      if (Array.isArray(v)) return v.map(escapeDeep)
-      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, escapeDeep(x)]))
-      return v
-    }
-
     async function loadListings() {
       const queue = document.getElementById('queue')
       queue.innerHTML = '<div class="loading">Loading…</div>'
@@ -499,7 +492,7 @@
       if (currentFilter !== 'all') query = query.eq('status', currentFilter)
 
       const { data: listings, error } = await query
-      if (error) { queue.innerHTML = `<div class="empty-state"><strong>Error</strong>${error.message}</div>`; return }
+      if (error) { queue.innerHTML = `<div class="empty-state"><strong>Error</strong>${escapeHTML(error.message)}</div>`; return }
 
       // Update counts
       const reviewCount = listings.filter(l => l.status === 'under_review').length

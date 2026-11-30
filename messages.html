@@ -726,10 +726,10 @@
             ${avatar}
             <div class="thread-info">
               <div class="thread-top-row">
-                <span class="thread-name">${label}${stateName ? ` · ${stateName}` : ''}</span>
+                <span class="thread-name">${label}${stateName ? ` · ${escapeHTML(stateName)}` : ''}</span>
                 <span class="thread-time">${t.lastMsg ? timeAgo(t.lastMsg.created_at) : ''}</span>
               </div>
-              <div class="thread-listing-ref">${t.listing.brand} ${t.listing.model}</div>
+              <div class="thread-listing-ref">${escapeHTML(t.listing.brand)} ${escapeHTML(t.listing.model)}</div>
               <div class="thread-preview">${escapeHTML(preview)}</div>
             </div>
             ${isUnread ? '<span class="unread-dot"></span>' : ''}
@@ -779,9 +779,9 @@
 
         view.innerHTML = `
           <a class="thread-listing-strip" href="listing.html?id=${thread.listingId}">
-            <div class="strip-photo">${img ? `<img src="${img}" />` : clubIcon()}</div>
+            <div class="strip-photo">${img ? `<img src="${escapeHTML(img)}" />` : clubIcon()}</div>
             <div class="strip-info">
-              <div class="strip-name">${thread.listing.brand} ${thread.listing.model}</div>
+              <div class="strip-name">${escapeHTML(thread.listing.brand)} ${escapeHTML(thread.listing.model)}</div>
               <div class="strip-price">$${Number(thread.listing.price).toLocaleString('en-US')}</div>
             </div>
             <div class="strip-counterparty">

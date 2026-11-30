@@ -608,10 +608,18 @@
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { escapeHTML } from './js/safe.js'
     import { getMarketAverage, getPriceHistory, renderParMeter } from './js/market.js'
     import { STATE_NAME } from './js/states.js'
     import { initNav } from './js/nav.js'
 
+    const CAT_LABELS = { wood: 'Woods', iron: 'Irons', wedge: 'Wedges', putter: 'Putters' }
+    const CONDITION_LABELS = { new:'New', like_new:'Like new', excellent:'Excellent', very_good:'Very good', good:'Good', fair:'Fair' }
+    const FLEX_LABELS = { extra_stiff:'Extra Stiff (X)', stiff:'Stiff (S)', regular:'Regular (R)', senior:'Senior (A)', ladies:'Ladies (L)' }
+
+    await main()
+
+    async function main() {
     const params = new URLSearchParams(location.search)
     const listingId = params.get('id')
 
@@ -620,6 +628,7 @@
 
     if (!listingId) {
       window.location.href = 'browse.html'
+      return
     }
 
     // ── Load listing ────────────────────────────────────────
@@ -672,15 +681,15 @@
         <div class="gallery">
           <div class="gallery-main" id="gallery-main">
             ${images.length
-              ? `<img id="main-img" src="${images[0].url}" alt="${listing.brand} ${listing.model}" />`
+              ? `<img id="main-img" src="${escapeHTML(images[0].url)}" alt="${escapeHTML(listing.brand)} ${escapeHTML(listing.model)}" />`
               : `<div class="gallery-placeholder">${catIconLarge(listing.category)}</div>`
             }
           </div>
           ${images.length > 1 ? `
             <div class="gallery-thumbs">
               ${images.map((img, i) => `
-                <div class="gallery-thumb ${i === 0 ? 'active' : ''}" onclick="setMainPhoto('${img.url}', this)">
-                  <img src="${img.url}" alt="Photo ${i+1}" />
+                <div class="gallery-thumb ${i === 0 ? 'active' : ''}" onclick="setMainPhoto(this)">
+                  <img src="${escapeHTML(img.url)}" alt="Photo ${i+1}" />
                 </div>
               `).join('')}
             </div>
@@ -693,7 +702,7 @@
             ${catIconSmall(listing.category)}
             ${CAT_LABELS[listing.category] || listing.category}
           </div>
-          <h1 class="listing-title">${listing.brand} ${listing.model}</h1>
+          <h1 class="listing-title">${escapeHTML(listing.brand)} ${escapeHTML(listing.model)}</h1>
           <div class="listing-specs">
             ${specTag('Condition', CONDITION_LABELS[listing.condition] || listing.condition)}
             ${listing.year ? specTag('Year', listing.year) : ''}
@@ -779,8 +788,8 @@
           <div class="seller-info">
             <div class="seller-avatar">
               ${seller?.avatar_url
-                ? `<img src="${seller.avatar_url}" alt="${seller.full_name}" />`
-                : (seller?.full_name?.[0] ?? '?').toUpperCase()
+                ? `<img src="${escapeHTML(seller.avatar_url)}" alt="${escapeHTML(seller.full_name)}" />`
+                : escapeHTML((seller?.full_name?.[0] ?? '?').toUpperCase())
               }
             </div>
             <div>
@@ -790,7 +799,7 @@
               </div>
               <div class="seller-meta">
                 ${seller?.sales_count ? `${seller.sales_count} sale${seller.sales_count !== 1 ? 's' : ''}` : 'New seller'}
-                ${seller?.state ? ` · ${STATE_NAME[seller.state] || seller.state}` : ''}
+                ${seller?.state ? ` · ${escapeHTML(STATE_NAME[seller.state] || seller.state)}` : ''}
               </div>
             </div>
           </div>
@@ -828,8 +837,8 @@
     }
 
     // ── Gallery thumb switch ───────────────────────────────
-    window.setMainPhoto = (url, thumbEl) => {
-      document.getElementById('main-img').src = url
+    window.setMainPhoto = (thumbEl) => {
+      document.getElementById('main-img').src = thumbEl.querySelector('img').src
       document.querySelectorAll('.gallery-thumb').forEach(t => t.classList.remove('active'))
       thumbEl.classList.add('active')
     }
@@ -961,10 +970,6 @@
       return `<span class="spec-tag"><strong>${label}</strong> &nbsp;${escapeHTML(String(value))}</span>`
     }
 
-    function escapeHTML(str) {
-      return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
-    }
-
     function timeAgo(iso) {
       const s = (Date.now() - new Date(iso)) / 1000
       if (s < 60) return 'just now'
@@ -997,9 +1002,7 @@
       return icons[cat] || icons.iron
     }
 
-    const CAT_LABELS = { wood: 'Woods', iron: 'Irons', wedge: 'Wedges', putter: 'Putters' }
-    const CONDITION_LABELS = { new:'New', like_new:'Like new', excellent:'Excellent', very_good:'Very good', good:'Good', fair:'Fair' }
-    const FLEX_LABELS = { extra_stiff:'Extra Stiff (X)', stiff:'Stiff (S)', regular:'Regular (R)', senior:'Senior (A)', ladies:'Ladies (L)' }
+    }
   </script>
 
 </body>

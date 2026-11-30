@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/support.css" />
   <style>
     body { background: var(--pv-bg); color: var(--pv-ink); font-family: var(--font-sans); }
 
@@ -357,7 +358,7 @@
   <div id="auth-gate" style="display:none">
     <h2>Admin access only</h2>
     <p>You need to be signed in as an admin to view this page.</p>
-    <a href="login.html?next=admin.html">Sign in</a>
+    <a href="login.html?next=admin.html" id="admin-signin">Sign in</a>
   </div>
 
   <div id="admin-ui" style="display:none">
@@ -381,6 +382,25 @@
     </header>
 
     <div class="admin-wrap">
+      <div class="admin-tabs">
+        <button type="button" class="admin-tab active" data-panel="listings">Listing review</button>
+        <button type="button" class="admin-tab" data-panel="support">Message board <span class="count-badge" id="count-support" hidden></span></button>
+      </div>
+
+      <div id="panel-support" hidden>
+        <h1 class="admin-title">Message board</h1>
+        <p class="admin-sub">Contact Us messages from users. Replies are shown in their Messages page and emailed to them.</p>
+        <div class="filter-tabs" id="support-filters">
+          <button type="button" class="filter-tab active" data-support="open">Open</button>
+          <button type="button" class="filter-tab" data-support="closed">Closed</button>
+        </div>
+        <div class="sp-board">
+          <div class="sp-board-list" id="admin-support-list"></div>
+          <div class="sp-board-view" id="admin-support-view"></div>
+        </div>
+      </div>
+
+      <div id="panel-listings">
       <h1 class="admin-title">Listing review queue</h1>
       <p class="admin-sub">Verify ownership photos and approve or reject each listing.</p>
 
@@ -400,16 +420,19 @@
       <div id="queue" class="listing-queue">
         <div class="loading">Loading…</div>
       </div>
+      </div>
     </div>
   </div>
 
   <script type="module">
     import { supabase } from './js/supabase.js'
+    import { initAdminSupport } from './js/admin-support.js'
 
     let currentFilter = 'under_review'
 
     // ── Auth gate ────────────────────────────────────────────
     const { data: { session } } = await supabase.auth.getSession()
+    document.getElementById('admin-signin').href = 'login.html?next=' + encodeURIComponent('admin.html' + location.search)
     if (!session) {
       document.getElementById('auth-gate').style.display = 'block'
     } else {
@@ -421,6 +444,7 @@
         document.getElementById('admin-ui').style.display = 'block'
         document.getElementById('admin-user-name').textContent = profile.full_name || session.user.email
         loadListings()
+        initAdminSupport(supabase, session.user.id)
       }
     }
 
@@ -432,7 +456,7 @@
     // ── Filter tabs ──────────────────────────────────────────
     window.setFilter = (status, btn) => {
       currentFilter = status
-      document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'))
+      document.querySelectorAll('.filter-tab[data-status]').forEach(t => t.classList.remove('active'))
       btn.classList.add('active')
       loadListings()
     }

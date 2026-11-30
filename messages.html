@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/support.css" />
   <style>
     html, body { background: var(--pv-paper); height: 100%; }
     body { display: flex; flex-direction: column; }
@@ -81,6 +82,10 @@
       padding: 18px 20px;
       border-bottom: 1px solid var(--pv-border);
       flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
 
     .thread-list-header h1 {
@@ -383,6 +388,7 @@
     import { supabase } from './js/supabase.js'
     import { STATE_NAME } from './js/states.js'
     import { initNav } from './js/nav.js'
+    import * as support from './js/support.js'
 
     const layout = document.getElementById('messages-layout')
 
@@ -394,7 +400,7 @@
         <div class="login-prompt" style="grid-column:1/-1">
           <h2>Sign in to view your messages</h2>
           <p>You'll need an account to message sellers or respond to buyers. Browsing the marketplace doesn't require one.</p>
-          <a class="btn-sell" href="login.html?next=messages.html">Sign in</a>
+          <a class="btn-sell" href="login.html?next=${encodeURIComponent('messages.html' + location.search)}">Sign in</a>
         </div>
       `
     } else {
@@ -402,8 +408,14 @@
 
       layout.innerHTML = `
         <div class="thread-list-pane">
-          <div class="thread-list-header"><h1>Messages</h1></div>
-          <div class="thread-list" id="thread-list"></div>
+          <div class="thread-list-header">
+            <h1>Messages</h1>
+            <button type="button" class="btn-contact" id="contact-btn">Contact Us</button>
+          </div>
+          <div class="thread-list">
+            <div id="support-list"></div>
+            <div id="thread-list"></div>
+          </div>
         </div>
         <div class="thread-view-pane" id="thread-view">
           <div class="thread-view-empty">
@@ -425,7 +437,163 @@
       let activeThread = null
       let realtimeChannel = null
 
-      await loadThreads()
+      let supportThreads = []
+      let activeSupportId = null
+      const view = () => document.getElementById('thread-view')
+
+      // On narrow screens only one pane shows at a time
+      function showPane(name) {
+        layout.style.setProperty('--list-display', name === 'list' ? 'flex' : 'none')
+        layout.style.setProperty('--view-display', name === 'view' ? 'flex' : 'none')
+      }
+
+      function emptyView() {
+        view().innerHTML = `
+          <div class="thread-view-empty">
+            <h3>Select a conversation</h3>
+            <p>Messages with buyers and sellers will appear here.</p>
+          </div>`
+      }
+
+      async function loadSupport() {
+        const { threads: rows, error } = await support.fetchThreads(supabase, me)
+        if (error) {
+          document.getElementById('support-list').innerHTML = `<div class="thread-list-empty">Couldn't load your Par Value messages.</div>`
+          return
+        }
+        supportThreads = rows
+        renderSupportList()
+      }
+
+      function renderSupportList() {
+        const el = document.getElementById('support-list')
+        if (!supportThreads.length) { el.innerHTML = ''; return }
+        el.innerHTML = `<div class="sp-section-label">Par Value Support</div>` +
+          supportThreads.map(t => support.threadItemHTML(t, { asAdmin: false, selected: t.id === activeSupportId })).join('') +
+          `<div class="sp-section-label">Buyers &amp; sellers</div>`
+        el.querySelectorAll('.sp-item').forEach(btn =>
+          btn.addEventListener('click', () => selectSupport(btn.dataset.id)))
+      }
+
+      function leaveListingThread() {
+        activeThread = null
+        updateSelectedClass()
+      }
+
+      function showContactForm() {
+        leaveListingThread()
+        activeSupportId = null
+        renderSupportList()
+        showPane('view')
+        view().innerHTML = `
+          <form class="sp-form" id="contact-form">
+            <h2>Contact Us</h2>
+            <p>Ask about your account, report a problem, or send a general question. Our replies show up here and in your email.</p>
+            <label>Topic
+              <select name="category">
+                ${Object.entries(support.CATEGORY).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}
+              </select>
+            </label>
+            <label>Subject <input name="subject" maxlength="150" required /></label>
+            <label>Message <textarea name="body" maxlength="4000" required></textarea></label>
+            <div class="sp-error" id="contact-error" role="alert"></div>
+            <div class="sp-form-actions">
+              <button type="submit" class="btn-contact">Send message</button>
+              <button type="button" class="sp-btn-quiet" id="contact-cancel">Cancel</button>
+            </div>
+          </form>`
+        document.getElementById('contact-cancel').addEventListener('click', () => { emptyView(); showPane('list') })
+        const form = document.getElementById('contact-form')
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault()
+          const errorEl = document.getElementById('contact-error')
+          const button = form.querySelector('[type=submit]')
+          const f = new FormData(form)
+          const subject = f.get('subject').trim()
+          const body = f.get('body').trim()
+          if (!subject || !body) { errorEl.textContent = 'Add a subject and a message.'; return }
+          button.disabled = true
+          errorEl.textContent = ''
+          const { data: id, error } = await supabase.rpc('create_support_thread', {
+            p_category: f.get('category'), p_subject: subject, p_body: body,
+          })
+          if (error) { button.disabled = false; errorEl.textContent = error.message; return }
+          await loadSupport()
+          selectSupport(id)
+        })
+      }
+
+      async function selectSupport(id) {
+        const thread = supportThreads.find(t => t.id === id)
+        if (!thread) return
+        leaveListingThread()
+        activeSupportId = id
+        showPane('view')
+        renderSupportView(thread)
+        await markSupportRead(thread)
+      }
+
+      async function markSupportRead(thread) {
+        if (!support.unreadCount(thread, false)) { renderSupportList(); return }
+        thread.messages.forEach(m => { if (m.from_admin) m.read = true })
+        renderSupportList()
+        await supabase.rpc('mark_support_read', { p_thread: thread.id, p_as_admin: false })
+      }
+
+      function renderSupportView(thread) {
+        view().innerHTML = `
+          <div class="sp-head">
+            <div>
+              <h2>${support.escapeHTML(thread.subject)}</h2>
+              <p>Par Value Support · ${support.CATEGORY[thread.category]}${thread.status === 'closed' ? ' · Closed (reply to reopen)' : ''}</p>
+            </div>
+            <button type="button" class="sp-btn-quiet" id="sp-back">Back</button>
+          </div>
+          <div class="sp-messages" id="sp-messages"></div>
+          <form class="sp-reply" id="sp-reply">
+            <textarea id="sp-input" placeholder="Write a reply…" maxlength="4000" aria-label="Reply"></textarea>
+            <button type="submit" class="btn-contact">Send</button>
+          </form>`
+        updateSupportMessages(thread)
+        document.getElementById('sp-back').addEventListener('click', () => {
+          activeSupportId = null; renderSupportList(); emptyView(); showPane('list')
+        })
+        const form = document.getElementById('sp-reply')
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault()
+          const input = document.getElementById('sp-input')
+          const body = input.value.trim()
+          if (!body) return
+          const button = form.querySelector('button')
+          button.disabled = true
+          const { error } = await support.sendReply(supabase, { threadId: thread.id, senderId: me, asAdmin: false, body })
+          button.disabled = false
+          if (error) { alert(error.message); return }
+          input.value = ''
+          await refreshSupport()
+        })
+      }
+
+      function updateSupportMessages(thread) {
+        const box = document.getElementById('sp-messages')
+        if (!box) return
+        box.innerHTML = support.messagesHTML(thread, false)
+        box.scrollTop = box.scrollHeight
+      }
+
+      // Update without wiping a reply that is being typed
+      async function refreshSupport() {
+        await loadSupport()
+        const thread = supportThreads.find(t => t.id === activeSupportId)
+        if (!thread) return
+        updateSupportMessages(thread)
+        await markSupportRead(thread)
+      }
+
+      document.getElementById('contact-btn').addEventListener('click', showContactForm)
+      support.subscribeSupport(supabase, refreshSupport)
+
+      await Promise.all([loadThreads(), loadSupport()])
 
       // Deep link: open/create a thread from "Message seller"
       if (deepLinkListing && deepLinkWith && deepLinkWith !== me) {
@@ -454,6 +622,9 @@
       }
 
       renderThreadList()
+
+      if (params.get('support')) selectSupport(params.get('support'))
+      else if (params.has('contact')) showContactForm()
 
       // ── Load all messages involving me, group into threads ──
       async function loadThreads() {
@@ -577,6 +748,8 @@
       // ── Select + render a thread ──
       async function selectThread(thread) {
         activeThread = thread
+        activeSupportId = null
+        renderSupportList()
         updateSelectedClass()
 
         // Mark unread as read

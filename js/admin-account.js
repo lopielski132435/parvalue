@@ -15,6 +15,7 @@ export async function openAccount(supabase, { user, me, users, onSaved }) {
   dialog.innerHTML = `
     <form class="sp-form" id="account-form">
       <h2>${escapeHTML(user.full_name || 'Unnamed user')}</h2>
+      <p>User ID <span class="account-code">${escapeHTML(user.account_code || 'none')}</span></p>
       <p>${user.is_owner ? 'Owner' : user.is_admin ? 'Admin' : 'User'} · Email ${user.confirmed ? 'confirmed' : 'not confirmed'}</p>
       ${!canEdit ? '<p>Only the owner can edit this account.</p>' : ''}
       ${canEdit && !canEditEmail ? "<p>Only the owner can change another admin's email.</p>" : ''}
@@ -112,6 +113,11 @@ export async function openAccount(supabase, { user, me, users, onSaved }) {
 }
 
 // ── Transfer data and delete ───────────────────────────────
+async function freshUsers(supabase, fallback) {
+  const { data, error } = await supabase.rpc('admin_list_users')
+  return error ? fallback : data
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function describe(s) {
@@ -128,8 +134,6 @@ async function renderDataTools(supabase, { dialog, user, me, users, onSaved }) {
   const isAdminAccount = user.is_admin || user.is_owner
   const email = user.email || ''
   const canTransfer = me.is_owner || !isAdminAccount
-  const targets = users.filter(u =>
-    u.id !== user.id && u.confirmed && (me.is_owner || (!u.is_admin && !u.is_owner)))
   const deleteBlock = user.is_owner ? 'The owner account cannot be deleted.'
     : user.id === me.id ? 'You cannot delete your own account.'
     : user.is_admin ? 'Remove admin access before deleting this account.'
@@ -142,17 +146,13 @@ async function renderDataTools(supabase, { dialog, user, me, users, onSaved }) {
     <h2>Account data</h2>
     <p>${describe(summary)}.</p>
 
-    <h3>Transfer to another account</h3>
+    <h3>Transfer to a new account</h3>
     ${!canTransfer ? '<p>Only the owner can move data out of an admin account.</p>'
-      : !targets.length ? '<p>There is no other account with a confirmed email to transfer to.</p>' : `
-      <p>Moves listings, offers made, messages, saved clubs, ratings, Contact Us threads and seller history. Name, email, password and permissions stay as they are. This cannot be undone automatically.</p>
-      <label>Destination
-        <select id="transfer-to">
-          <option value="">Choose an account</option>
-          ${targets.map(u => `<option value="${u.id}">${escapeHTML(u.full_name || 'Unnamed user')} (${escapeHTML(u.email)})</option>`).join('')}
-        </select>
-      </label>
-      <label>Type ${escapeHTML(email)} to confirm <input id="transfer-confirm" autocomplete="off" /></label>
+      : user.transferred_to ? `<p>Already transferred to ${escapeHTML(user.transferred_to)}.</p>` : `
+      <p>Moves listings, offers made, messages, saved clubs, ratings, Contact Us threads and seller history to the account using the new email. That account gets the original user ID with a number added. The user must have signed up with the new email first. This cannot be undone automatically.</p>
+      <label>Original user ID <input id="transfer-id" autocomplete="off" placeholder="${escapeHTML(user.account_code || '')}" /></label>
+      <label>New email <input id="transfer-email" type="email" autocomplete="off" /></label>
+      <p id="transfer-preview" role="status"></p>
       <div class="sp-form-actions"><button type="button" class="sp-btn-quiet" id="transfer-btn" disabled>Transfer data</button></div>`}
 
     <h3>Delete account</h3>
@@ -167,26 +167,45 @@ async function renderDataTools(supabase, { dialog, user, me, users, onSaved }) {
   const errorEl = box.querySelector('#danger-error')
   const matches = (input) => !!email && input.value.trim().toLowerCase() === email.toLowerCase()
 
-  const to = box.querySelector('#transfer-to')
   const transferBtn = box.querySelector('#transfer-btn')
   if (transferBtn) {
-    const typed = box.querySelector('#transfer-confirm')
-    const update = () => { transferBtn.disabled = !(to.value && matches(typed)) }
-    to.addEventListener('change', update)
-    typed.addEventListener('input', update)
+    const idInput = box.querySelector('#transfer-id')
+    const emailInput = box.querySelector('#transfer-email')
+    const preview = box.querySelector('#transfer-preview')
+    const findTarget = () => users.find(u =>
+      u.id !== user.id && (u.email || '').toLowerCase() === emailInput.value.trim().toLowerCase())
+
+    const update = () => {
+      const idOk = idInput.value.trim().toUpperCase() === user.account_code
+      const target = findTarget()
+      let note = ''
+      if (idInput.value && !idOk) note = "The user ID doesn't match this account."
+      else if (emailInput.value && !target) note = 'No other account uses that email yet.'
+      else if (target && !target.confirmed) note = 'That account has not confirmed its email.'
+      else if (target && target.account_code?.includes('-')) note = 'That account already received a transfer.'
+      else if (target && !me.is_owner && (target.is_admin || target.is_owner)) note = 'Only the owner can move data into an admin account.'
+      else if (target) note = `New account: ${target.full_name || 'Unnamed user'} (${target.email}).`
+      preview.textContent = note
+      transferBtn.disabled = !(idOk && target && note.startsWith('New account:'))
+    }
+    idInput.addEventListener('input', update)
+    emailInput.addEventListener('input', update)
+
     transferBtn.addEventListener('click', async () => {
-      const target = targets.find(u => u.id === to.value)
+      const target = findTarget()
+      if (!confirm(`Transfer everything from ${user.account_code} (${email}) to ${target.email}?`)) return
       transferBtn.disabled = true
       errorEl.textContent = ''
       const { data, error } = await supabase.rpc('admin_transfer_account', {
-        p_from: user.id, p_to: target.id, p_confirm_email: typed.value,
+        p_original_id: idInput.value, p_new_email: emailInput.value,
       })
       if (error) { errorEl.textContent = error.message; update(); return }
+      user.transferred_to = data.new_id
       await onSaved()
-      await renderDataTools(supabase, { dialog, user, me, users, onSaved })
+      await renderDataTools(supabase, { dialog, user, me, users: await freshUsers(supabase, users), onSaved })
       const ok = box.querySelector('#danger-ok')
-      if (ok) ok.textContent = `Moved to ${target.email}: ${plural(data.listings, 'listing')}, ${plural(data.offers, 'offer')}, ${plural(data.messages, 'message')}, ${plural(data.watchlist, 'saved club')}, ${plural(data.support_threads, 'Contact Us thread')}.`
-      dialog.querySelector('#account-listings').textContent = 'Listings moved to the destination account.'
+      if (ok) ok.textContent = `Done. ${target.email} now has user ID ${data.new_id}. Moved ${plural(data.listings, 'listing')}, ${plural(data.offers, 'offer')}, ${plural(data.messages, 'message')}, ${plural(data.watchlist, 'saved club')}, ${plural(data.support_threads, 'Contact Us thread')}.`
+      dialog.querySelector('#account-listings').textContent = 'Listings moved to the new account.'
     })
   }
 

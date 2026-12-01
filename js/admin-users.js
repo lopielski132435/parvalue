@@ -22,7 +22,7 @@ export async function initAdminAccounts(supabase, adminId) {
 
   function render() {
     const q = search.value.trim().toLowerCase()
-    const visible = users.filter(u => `${u.full_name || ''} ${u.email || ''}`.toLowerCase().includes(q))
+    const visible = users.filter(u => `${u.account_code || ''} ${u.full_name || ''} ${u.email || ''}`.toLowerCase().includes(q))
     if (!visible.length) {
       listEl.innerHTML = `<div class="sp-empty">No accounts found.</div>`
       return
@@ -40,6 +40,7 @@ export async function initAdminAccounts(supabase, adminId) {
           <div class="account-who">
             <div class="account-name">${escapeHTML(u.full_name || 'Unnamed user')}</div>
             <div class="account-meta">${escapeHTML(u.email || 'No email')}</div>
+            <div class="account-meta">User ID <span class="account-code">${escapeHTML(u.account_code || 'none')}</span>${u.transferred_to ? ` · transferred to ${escapeHTML(u.transferred_to)}` : ''}</div>
             <div class="account-meta">${u.state ? `${escapeHTML(u.state)} · ` : ''}${u.seller_type === 'dealer' ? 'Dealer' : 'Private seller'} · Joined ${date(u.created_at)} · Last sign-in ${date(u.last_sign_in_at)}</div>
           </div>
           <span class="role-pill ${role}">${role}</span>

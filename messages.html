@@ -599,15 +599,17 @@
       if (deepLinkListing && deepLinkWith && deepLinkWith !== me) {
         let thread = threads.find(t => t.listingId === deepLinkListing && t.otherId === deepLinkWith)
         if (!thread) {
-          const [{ data: listing }, { data: otherProfile }] = await Promise.all([
+          const [{ data: listing }, { data: badges }] = await Promise.all([
             supabase.from('listings').select('id, brand, model, price, user_id, listing_images(url, position)').eq('id', deepLinkListing).single(),
-            supabase.from('profiles').select('state').eq('id', deepLinkWith).maybeSingle(),
+            supabase.rpc('profile_badges', { p_ids: [deepLinkWith] }),
           ])
+          const otherProfile = badges?.[0]
           if (listing) {
             thread = {
               listingId: deepLinkListing,
               otherId: deepLinkWith,
               otherState: otherProfile?.state || null,
+              otherIsAdmin: otherProfile?.is_staff || false,
               role: listing.user_id === deepLinkWith ? 'seller' : 'buyer',
               listing,
               messages: [],
@@ -648,11 +650,11 @@
         const otherIds = [...new Set(Object.values(groups).map(g => g.otherId))]
         const [{ data: listings }, { data: profiles }] = await Promise.all([
           supabase.from('listings').select('id, brand, model, price, user_id, listing_images(url, position)').in('id', listingIds),
-          supabase.from('profiles').select('id, state, is_admin').in('id', otherIds),
+          supabase.rpc('profile_badges', { p_ids: otherIds }),
         ])
         const listingMap = Object.fromEntries((listings || []).map(l => [l.id, l]))
         const stateMap = Object.fromEntries((profiles || []).map(p => [p.id, p.state]))
-        const adminMap = Object.fromEntries((profiles || []).map(p => [p.id, p.is_admin]))
+        const adminMap = Object.fromEntries((profiles || []).map(p => [p.id, p.is_staff]))
 
         threads = Object.values(groups).map(g => {
           const listing = listingMap[g.listingId]
@@ -675,24 +677,12 @@
 
       // ── Determine if identity should be revealed (offer accepted) ──
       async function getRevealStatus(thread) {
-        const buyerId = thread.role === 'seller' ? me : thread.otherId
-        const { data: offer } = await supabase
-          .from('offers')
-          .select('id')
-          .eq('listing_id', thread.listingId)
-          .eq('buyer_id', buyerId)
-          .eq('status', 'accepted')
-          .maybeSingle()
-
-        if (!offer) return { revealed: false, profile: null }
-
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('full_name, avatar_url')
-          .eq('id', thread.otherId)
-          .maybeSingle()
-
-        return { revealed: true, profile }
+        // Returns the other person's name only if an offer on this listing was accepted
+        const { data } = await supabase.rpc('revealed_profile', {
+          p_listing: thread.listingId, p_other: thread.otherId,
+        })
+        const profile = data?.[0]
+        return profile ? { revealed: true, profile } : { revealed: false, profile: null }
       }
 
       // ── Render thread list ──
@@ -886,7 +876,7 @@
             thread.lastMsg = m
             if (activeThread === thread) {
               if (m.recipient_id === me) {
-                supabase.from('messages').update({ read: true }).eq('id', m.id)
+                supabase.from('messages').update({ read: true }).eq('id', m.id).then(() => {})
                 m.read = true
               }
               renderMessages(thread)

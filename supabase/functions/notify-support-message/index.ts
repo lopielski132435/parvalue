@@ -1,9 +1,11 @@
 // Called by the support_messages insert trigger with { id }.
 // User message  -> emails every admin.
 // Admin reply   -> emails the user who opened the thread.
-// Deployed without JWT verification: it takes only a message id and sends each message once.
+// Deployed without JWT verification: it requires the x-notify-secret header that only the database
+// sends, takes only a message id, and sends each message once.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { authorized } from '../_shared/notify.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -33,6 +35,7 @@ async function emailFor(userId: string) {
 }
 
 Deno.serve(async (req) => {
+  if (req.method !== 'POST' || !authorized(req)) return reply({ error: 'Not allowed' }, 401)
   const { id } = await req.json().catch(() => ({ id: null }))
   if (typeof id !== 'string') return reply({ error: 'Missing id' }, 400)
 

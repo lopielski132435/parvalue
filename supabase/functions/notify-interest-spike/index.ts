@@ -1,123 +1,53 @@
-// Scheduled Edge Function — run daily via Supabase Cron.
-// In Supabase dashboard: Edge Functions → notify-interest-spike → Schedule → "0 9 * * *" (9am UTC daily)
-//
-// Finds listings with 10+ views in the last 24h and notifies their watchers once per day.
+// Daily: tells watchers when a club on their watchlist got 10+ views in the last 24 hours.
+// The pg_cron job "notify-interest-spike-daily" queues a job and calls this with { job }.
+// Deployed with --no-verify-jwt: it requires the x-notify-secret header instead.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { supabase, serveJob, emailOf, esc, layout, SITE_URL, type Email } from '../_shared/notify.ts'
 
-const supabase = createClient(
-  Deno.env.get('SUPABASE_URL')!,
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-)
-
-const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!
-const FROM_EMAIL = 'notifications@getparvalue.com'
 const SPIKE_THRESHOLD = 10
 
-Deno.serve(async () => {
+serveJob('interest_spike', async () => {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const { data: views } = await supabase.from('listing_views').select('listing_id').gte('viewed_at', since)
+  if (!views?.length) return { skipped: 'no views' }
 
-  // Count views per listing in the last 24h
-  const { data: viewCounts } = await supabase
-    .from('listing_views')
-    .select('listing_id')
-    .gte('viewed_at', since)
-
-  if (!viewCounts?.length) return new Response('No views', { status: 200 })
-
-  // Aggregate counts
   const counts: Record<string, number> = {}
-  for (const row of viewCounts) {
-    counts[row.listing_id] = (counts[row.listing_id] || 0) + 1
-  }
+  for (const v of views) counts[v.listing_id] = (counts[v.listing_id] || 0) + 1
+  const spikingIds = Object.keys(counts).filter((id) => counts[id] >= SPIKE_THRESHOLD)
+  if (!spikingIds.length) return { skipped: 'no spikes' }
 
-  const spikingIds = Object.entries(counts)
-    .filter(([, count]) => count >= SPIKE_THRESHOLD)
-    .map(([id]) => id)
+  const { data: listings } = await supabase.from('listings')
+    .select('id, brand, model, price').in('id', spikingIds).eq('status', 'active')
+  if (!listings?.length) return { skipped: 'no live spiking listings' }
+  const listingMap = Object.fromEntries(listings.map((l) => [l.id, l]))
 
-  if (!spikingIds.length) return new Response('No spikes', { status: 200 })
+  const { data: watchers } = await supabase.from('watchlist')
+    .select('user_id, listing_id').in('listing_id', listings.map((l) => l.id))
+  if (!watchers?.length) return { skipped: 'no watchers' }
 
-  // Load listing details
-  const { data: listings } = await supabase
-    .from('listings')
-    .select('id, brand, model, price')
-    .in('id', spikingIds)
-    .eq('status', 'active')
-
-  if (!listings?.length) return new Response('No active spiking listings', { status: 200 })
-
-  // Load watchers for all spiking listings
-  const { data: watchers } = await supabase
-    .from('watchlist')
-    .select('user_id, listing_id')
-    .in('listing_id', spikingIds)
-
-  if (!watchers?.length) return new Response('No watchers', { status: 200 })
-
-  // Get emails for all watcher user IDs
-  const watcherIds = [...new Set(watchers.map(w => w.user_id))]
-  const { data: { users } } = await supabase.auth.admin.listUsers()
-  const emailMap = Object.fromEntries(
-    (users || []).filter(u => watcherIds.includes(u.id)).map(u => [u.id, { email: u.email, name: u.user_metadata?.full_name }])
-  )
-
-  const listingMap = Object.fromEntries(listings.map(l => [l.id, l]))
-
-  // Group listings per watcher
   const perUser: Record<string, string[]> = {}
-  for (const w of watchers) {
-    if (!perUser[w.user_id]) perUser[w.user_id] = []
-    perUser[w.user_id].push(w.listing_id)
-  }
+  for (const w of watchers) (perUser[w.user_id] ??= []).push(w.listing_id)
 
-  let notified = 0
-  const sends = Object.entries(perUser).map(async ([userId, listingIds]) => {
-    const user = emailMap[userId]
-    if (!user?.email) return
-
-    const items = listingIds
-      .map(id => listingMap[id])
-      .filter(Boolean)
-      .map(l => {
-        const views = counts[l.id]
-        const url = `https://getparvalue.com/listing.html?id=${l.id}`
-        return `
-          <tr>
-            <td style="padding:12px 0;border-bottom:1px solid #eee">
-              <a href="${url}" style="font-weight:600;color:#1A1A18;text-decoration:none">${l.brand} ${l.model}</a>
-              <span style="display:block;font-size:13px;color:#666;margin-top:2px">$${Number(l.price).toLocaleString()} &mdash; ${views} views in the last 24 hours</span>
-            </td>
-          </tr>`
-      }).join('')
-
-    if (!items) return
-
-    await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: `Par Value <${FROM_EMAIL}>`,
-        to: user.email,
-        subject: items.length === 1
-          ? `Interest is picking up on a club you're watching`
-          : `Interest is picking up on ${items.length} clubs you're watching`,
-        html: `
-          <p>Hi${user.name ? ` ${user.name.split(' ')[0]}` : ''},</p>
-          <p>Clubs on your Par Value watchlist are getting attention:</p>
-          <table style="width:100%;border-top:1px solid #eee;margin:16px 0">${items}</table>
-          <p style="margin-top:24px;font-size:13px;color:#999">
-            You're receiving this because you saved these clubs to your watchlist.
-            <a href="https://getparvalue.com/watchlist.html" style="color:#1A7F5A">Manage watchlist</a>
-          </p>
-        `,
-      }),
+  const emails: Email[] = []
+  for (const [userId, ids] of Object.entries(perUser)) {
+    const to = await emailOf(userId)
+    if (!to) continue
+    const rows = ids.map((id) => listingMap[id]).filter(Boolean).map((l) => `
+      <tr><td style="padding:12px 0;border-bottom:1px solid #eee">
+        <a href="${esc(`${SITE_URL}/listing.html?id=${l.id}`)}" style="font-weight:600;color:#1A1A18;text-decoration:none">${esc(l.brand)} ${esc(l.model)}</a>
+        <span style="display:block;font-size:13px;color:#666;margin-top:2px">$${esc(Number(l.price).toLocaleString('en-US'))} &mdash; ${counts[l.id]} views in the last 24 hours</span>
+      </td></tr>`)
+    if (!rows.length) continue
+    emails.push({
+      to,
+      subject: rows.length === 1
+        ? "Interest is picking up on a club you're watching"
+        : `Interest is picking up on ${rows.length} clubs you're watching`,
+      html: layout(`
+        <p>Clubs on your Par Value watchlist are getting attention:</p>
+        <table style="width:100%;border-top:1px solid #eee;margin:16px 0">${rows.join('')}</table>`,
+        `You're receiving this because you saved these clubs to your watchlist. <a href="${SITE_URL}/watchlist.html" style="color:#1A7F5A">Manage watchlist</a>`),
     })
-    notified++
-  })
-
-  await Promise.all(sends)
-
-  return new Response(JSON.stringify({ spikingListings: spikingIds.length, notified }), {
-    headers: { 'Content-Type': 'application/json' },
-  })
+  }
+  return { spiking_listings: listings.length, emails }
 })

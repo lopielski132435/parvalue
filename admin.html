@@ -483,7 +483,8 @@
         .from('listings')
         .select(`
           id, listing_number, title, brand, model, category, condition, price,
-          location, year, hand, description, verification_code, status, created_at, user_id,
+          location, year, hand, description, status, created_at, user_id,
+          listing_verifications (code, photo_path),
           profiles:user_id (full_name, avatar_url, seller_type, state),
           listing_images (url, position)
         `)
@@ -493,6 +494,7 @@
 
       const { data: listings, error } = await query
       if (error) { queue.innerHTML = `<div class="empty-state"><strong>Error</strong>${escapeHTML(error.message)}</div>`; return }
+      await attachVerification(listings)
 
       // Update counts
       const reviewCount = listings.filter(l => l.status === 'under_review').length
@@ -520,11 +522,30 @@
       listings.forEach(l => queue.appendChild(buildCard(escapeDeep(l))))
     }
 
+    // Verification codes and photos are private: photos open through short-lived signed links
+    async function attachVerification(listings) {
+      const first = (v) => Array.isArray(v) ? v[0] : v
+      const paths = listings.map(l => first(l.listing_verifications)?.photo_path).filter(Boolean)
+      const { data: signed } = paths.length
+        ? await supabase.storage.from('listing-verification').createSignedUrls(paths, 3600)
+        : { data: [] }
+      const linkFor = Object.fromEntries((signed || []).filter(x => x.signedUrl).map(x => [x.path, x.signedUrl]))
+      for (const l of listings) {
+        const v = first(l.listing_verifications)
+        l.verification_code = v?.code || null
+        l.listing_images = (l.listing_images || []).filter(i => !i.url?.includes('/verify'))
+        if (v?.photo_path && linkFor[v.photo_path]) {
+          l.listing_images.push({ url: linkFor[v.photo_path], position: 999, verify: true })
+        }
+        delete l.listing_verifications
+      }
+    }
+
     // ── Build card ───────────────────────────────────────────
     function buildCard(l) {
       const images = (l.listing_images || []).sort((a, b) => a.position - b.position)
-      const verifyImg = images.find(i => i.url?.includes('/verify'))
-      const clubImgs = images.filter(i => !i.url?.includes('/verify')).slice(0, 6)
+      const verifyImg = images.find(i => i.verify)
+      const clubImgs = images.filter(i => !i.verify).slice(0, 6)
 
       const seller = l.profiles || {}
       const initials = (seller.full_name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
@@ -661,8 +682,8 @@
 
     function renderModal(l) {
       const images = (l.listing_images || []).sort((a, b) => a.position - b.position)
-      const verifyImg = images.find(i => i.url?.includes('/verify'))
-      const clubImgs = images.filter(i => !i.url?.includes('/verify'))
+      const verifyImg = images.find(i => i.verify)
+      const clubImgs = images.filter(i => !i.verify)
       const seller = l.profiles || {}
 
       const raw = modalListing

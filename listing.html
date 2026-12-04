@@ -656,7 +656,8 @@
     const seller = listing.profiles
 
     // ── Log view (fire-and-forget) ───────────────────────────
-    supabase.from('listing_views').insert({ listing_id: listingId, viewer_id: session?.user?.id ?? null })
+    // The database decides who the viewer is and counts each one once a day
+    supabase.rpc('log_listing_view', { p_listing: listingId }).then(() => {})
 
     // ── Load market + price history in parallel ─────────────
     const [marketRow, priceHistory, conditionRatings, watchlistRow] = await Promise.all([

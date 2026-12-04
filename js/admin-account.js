@@ -231,6 +231,10 @@ async function renderDataTools(supabase, { dialog, user, me, users, onSaved }) {
         const result = await supabase.storage.from('listing-images').remove(paths)
         leftover = !!result.error
       }
+      if (data.verification_photos?.length) {
+        const result = await supabase.storage.from('listing-verification').remove(data.verification_photos)
+        leftover = leftover || !!result.error
+      }
       dialog.close()
       await onSaved()
       alert(`${email} was deleted.${leftover ? ' Some photo files could not be removed.' : ''}`)

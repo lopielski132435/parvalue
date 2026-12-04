@@ -595,7 +595,8 @@
     let editorIsAdmin = false
     let existingPhotos = []   // saved club photos still kept
     let removedPhotos = []
-    let existingVerify = null
+    let existingVerify = null   // { path, url } of the saved verification photo
+    let verification = null     // { code, photo_path } for the listing being edited
 
     // Generate verification code on page load
     const VERIFY_CODE = String(Math.floor(10000 + Math.random() * 90000))
@@ -768,6 +769,17 @@
       if (!document.getElementById('price').value || Number(document.getElementById('price').value) <= 0) return 'Please enter a valid price.'
       if (!document.getElementById('location').value.trim()) return 'Please enter a location.'
       if (!verifyPhotoFile && !existingVerify) return 'Please upload a verification photo showing your code with the club.'
+      return photoProblem()
+    }
+
+    // Matches the storage rules: images only, 10 MB each, up to 15 club photos
+    const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+    const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+    function photoProblem() {
+      const files = [...photoFiles, verifyPhotoFile].filter(Boolean)
+      if (files.some(f => !PHOTO_TYPES.includes(f.type))) return 'Photos must be JPEG, PNG, WebP or HEIC images.'
+      if (files.some(f => f.size > MAX_PHOTO_BYTES)) return 'Each photo must be 10 MB or smaller.'
+      if (photoFiles.length + existingPhotos.length > 15) return 'A listing can have up to 15 club photos.'
       return null
     }
 
@@ -778,6 +790,18 @@
       return supabase.storage.from('listing-images').getPublicUrl(path).data.publicUrl
     }
 
+    // Verification photos go to a private bucket that only the seller and admins can open
+    async function uploadVerification(listingId, file) {
+      const ext = file.name.split('.').pop()
+      const path = `${listingId}/${Date.now()}.${ext}`
+      const { error } = await supabase.storage.from('listing-verification').upload(path, file)
+      if (error) return null
+      const { data, error: saveError } = await supabase.from('listing_verifications')
+        .update({ photo_path: path, updated_at: new Date().toISOString() })
+        .eq('listing_id', listingId).select('listing_id')
+      return saveError || !data.length ? null : path
+    }
+
     // ── Submit ─────────────────────────────────────────────
     async function publish(asDraft) {
       if (editId) return saveEdits(asDraft)
@@ -786,8 +810,8 @@
       const submitBtn = document.getElementById('submit-btn')
       errorEl.style.display = 'none'; successEl.style.display = 'none'
 
-      if (!asDraft) {
-        const err = validate()
+      {
+        const err = asDraft ? photoProblem() : validate()
         if (err) {
           errorEl.textContent = err
           errorEl.style.display = 'block'
@@ -823,7 +847,6 @@
           flex: specs.flex ? flexToDb(specs.flex) : null,
           shaft: specs.shaft || null,
           grip: specs.grip || null,
-          verification_code: VERIFY_CODE,
           status: asDraft ? 'draft' : 'under_review',
         })
         .select().single()
@@ -836,18 +859,26 @@
         return
       }
 
+      // The code is kept private: only the seller and admins can see it
+      const { error: codeError } = await supabase.from('listing_verifications')
+        .insert({ listing_id: listing.id, code: VERIFY_CODE })
+
       // Upload club photos
+      let failed = codeError ? 1 : 0
       for (let i = 0; i < photoFiles.length; i++) {
         const ext = photoFiles[i].name.split('.').pop()
         const url = await uploadFile(`${listing.id}/${Date.now()}-${i}.${ext}`, photoFiles[i])
         if (url) await supabase.from('listing_images').insert({ listing_id: listing.id, url, position: i })
+        else failed++
       }
 
-      // Upload verification photo and save URL
-      if (verifyPhotoFile) {
-        const ext = verifyPhotoFile.name.split('.').pop()
-        const verifyUrl = await uploadFile(`${listing.id}/verify.${ext}`, verifyPhotoFile)
-        if (verifyUrl) await supabase.from('listing_images').insert({ listing_id: listing.id, url: verifyUrl, position: 999 })
+      if (verifyPhotoFile && !codeError && !await uploadVerification(listing.id, verifyPhotoFile)) failed++
+
+      if (failed) {
+        errorEl.textContent = `Your listing was saved, but ${failed} photo upload(s) failed. Open it from My Listings to add them again.`
+        errorEl.style.display = 'block'
+        submitBtn.textContent = 'Saved'
+        return
       }
 
       successEl.textContent = asDraft
@@ -893,10 +924,12 @@
         return
       }
 
-      const [{ data: listing }, { data: profile }] = await Promise.all([
+      const [{ data: listing }, { data: profile }, { data: verifyRow }] = await Promise.all([
         supabase.from('listings').select('*, listing_images(id, url, position)').eq('id', editId).maybeSingle(),
         supabase.from('profiles').select('is_admin').eq('id', session.user.id).maybeSingle(),
+        supabase.from('listing_verifications').select('code, photo_path').eq('listing_id', editId).maybeSingle(),
       ])
+      verification = verifyRow
       editorIsAdmin = !!profile?.is_admin
       if (!listing || listing.user_id !== session.user.id) {
         return lockForm("Only the seller can edit a listing here. Admins can edit listings in the admin portal.")
@@ -927,11 +960,16 @@
       if (listing.loft || listing.flex || listing.shaft || listing.grip) window.toggleAdvanced()
 
       const images = [...(listing.listing_images || [])].sort((a, b) => a.position - b.position)
-      existingVerify = images.find(i => i.url.includes('/verify')) || null
       existingPhotos = images.filter(i => !i.url.includes('/verify'))
+      if (verification?.photo_path) {
+        const { data: link } = await supabase.storage.from('listing-verification')
+          .createSignedUrl(verification.photo_path, 3600)
+        existingVerify = { path: verification.photo_path, url: link?.signedUrl || '' }
+      }
       renderPreviews()
       showExistingVerify()
-      document.getElementById('verify-code-display').textContent = listing.verification_code || '—'
+      // Listings saved before codes were kept separately get a new code with their next photo
+      document.getElementById('verify-code-display').textContent = verification?.code || VERIFY_CODE
 
       const draft = listing.status === 'draft'
       document.getElementById('draft-btn').style.display = draft ? '' : 'none'
@@ -1009,10 +1047,8 @@
       if (!editing) return
       const errorEl = document.getElementById('error')
       errorEl.style.display = 'none'
-      if (!asDraft) {
-        const problem = validate()
-        if (problem) return showMessage('error', problem)
-      }
+      const problem = asDraft ? photoProblem() : validate()
+      if (problem) return showMessage('error', problem)
 
       const button = document.getElementById('submit-btn')
       button.disabled = true
@@ -1047,9 +1083,14 @@
         if (!await deletePhoto(photo)) failed++
       }
       if (verifyPhotoFile) {
-        // Add the new one before removing the old, so there is always a verification photo
-        if (!await addPhoto(verifyPhotoFile, `verify-${Date.now()}`, 999)) failed++
-        else if (existingVerify && !await deletePhoto(existingVerify)) failed++
+        if (!verification) {
+          const { error } = await supabase.from('listing_verifications').insert({ listing_id: editing.id, code: VERIFY_CODE })
+          if (!error) verification = { code: VERIFY_CODE, photo_path: null }
+        }
+        // Save the new one before removing the old, so there is always a verification photo
+        const path = verification && await uploadVerification(editing.id, verifyPhotoFile)
+        if (!path) failed++
+        else if (existingVerify) await supabase.storage.from('listing-verification').remove([existingVerify.path])
       }
 
       if (failed) {
